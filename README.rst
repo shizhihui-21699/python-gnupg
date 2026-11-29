@@ -91,6 +91,16 @@ Released: Not yet.
   mapping of signature_ids to fingerprint, keyid, username, creation date,
   creation timestamp and expiry timestamp are provided.
 
+* Rejected passphrases containing newline characters with a ``ValueError``.
+  ``gpg`` reads a passphrase from a pipe only up to the first newline, so
+  such a passphrase would previously have been silently truncated and any
+  remaining bytes interpreted by ``gpg`` as input data (for example, as an
+  additional ciphertext to decrypt). This affected every public method which
+  accepts a passphrase (``sign``, ``sign_file``, ``encrypt``,
+  ``encrypt_file``, ``decrypt``, ``decrypt_file``, ``export_keys`` and
+  ``delete_keys``). Passphrases without newlines, and calls without a
+  passphrase, behave as before.
+
 
 0.4.3
 -----

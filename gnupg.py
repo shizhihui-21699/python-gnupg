@@ -174,7 +174,27 @@ def _threaded_copy_data(instream, outstream):
     wr.start()
     return wr
 
+def _check_passphrase(passphrase):
+    """
+    Check that a passphrase can safely be sent to ``gpg`` through a pipe.
+
+    ``gpg`` reads the passphrase from the pipe only up to the first newline,
+    so a passphrase containing a newline would be silently truncated; any
+    remaining bytes would then be interpreted by ``gpg`` as input data (for
+    example, as a second, attacker-supplied ciphertext). Reject such
+    passphrases instead of using a truncated version.
+    """
+    if isinstance(passphrase, bytes):
+        bad = b'\n' in passphrase or b'\r' in passphrase
+    else:
+        # This is also what _write_passphrase interpolates with '%s'.
+        text = text_type(passphrase)
+        bad = '\n' in text or '\r' in text
+    if bad:
+        raise ValueError('Passphrase must not contain newline characters')
+
 def _write_passphrase(stream, passphrase, encoding):
+    _check_passphrase(passphrase)
     passphrase = '%s\n' % passphrase
     passphrase = passphrase.encode(encoding)
     stream.write(passphrase)
@@ -1009,6 +1029,8 @@ class GPG(object):
         "Handle a call to GPG - pass input data, collect output data"
         # Handle a basic data call - pass data to GPG, handle the output
         # including status information. Garbage In, Garbage Out :)
+        if passphrase is not None:
+            _check_passphrase(passphrase)
         p = self._open_subprocess(args, passphrase is not None)
         if not binary:  # pragma: no cover
             stdin = codecs.getwriter(self.encoding)(p.stdin)
@@ -1059,6 +1081,8 @@ class GPG(object):
         if extra_args:
             args.extend(extra_args)
         result = self.result_map['sign'](self)
+        if passphrase is not None:
+            _check_passphrase(passphrase)
         #We could use _handle_io here except for the fact that if the
         #passphrase is bad, gpg bails and you can't write the message.
         p = self._open_subprocess(args, passphrase is not None)
@@ -1201,6 +1225,8 @@ class GPG(object):
         checked for GnuPG >= 2.1).
         """
         which='key'
+        if passphrase is not None:
+            _check_passphrase(passphrase)
         if secret:  # pragma: no cover
             if (self.version >= (2, 1) and passphrase is None and
                 expect_passphrase):
@@ -1239,6 +1265,8 @@ class GPG(object):
         """
 
         which=''
+        if passphrase is not None:
+            _check_passphrase(passphrase)
         if secret:
             which='-secret-key'
             if (self.version >= (2, 1) and passphrase is None and
@@ -1424,6 +1452,10 @@ class GPG(object):
         parms = {}
         for key, val in list(kwargs.items()):
             key = key.replace('_','-').title()
+            if key == 'Passphrase':
+                # A newline here would inject extra lines into the --gen-key
+                # control input, so reject it (see _check_passphrase).
+                _check_passphrase(val)
             if str(val).strip():    # skip empty strings
                 parms[key] = val
         parms.setdefault('Key-Type','RSA')

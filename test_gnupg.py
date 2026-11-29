@@ -542,6 +542,69 @@ class GPGTestCase(unittest.TestCase):
         expected = type(chunks[0])().join(chunks)
         self.assertEqual(expected.decode('ascii'), data)
 
+    def test_passphrase_with_newlines_rejected(self):
+        "Test that passphrases containing newlines are rejected"
+        logger.debug("test_passphrase_with_newlines_rejected begins")
+        gpg = self.gpg
+        key = self.generate_key("Andrew", "Able", "alpha.com", passphrase="aable")
+        fingerprint = key.fingerprint
+        data = "Hello, world!"
+        # Normal passphrases must keep working as before.
+        sig = gpg.sign(data, keyid=fingerprint, passphrase='aable')
+        self.assertTrue(sig, "Good passphrase should still work")
+        edata = str(gpg.encrypt(data, fingerprint))
+        ddata = gpg.decrypt(edata, passphrase='aable')
+        self.assertTrue(ddata, "Good passphrase should still decrypt")
+        self.assertEqual(data.encode('ascii'), ddata.data)
+        sedata = str(gpg.encrypt(data, None, symmetric=True, passphrase='aable'))
+        sddata = gpg.decrypt(sedata, passphrase='aable')
+        self.assertEqual(data, str(sddata))
+        # No passphrase at all must be accepted at the API level (gpg may
+        # still succeed or fail depending on agent caching/config; the point
+        # is that no ValueError is raised for a missing passphrase).
+        try:
+            gpg.sign(data, keyid=fingerprint)
+        except ValueError as e:  # pragma: no cover
+            self.fail('Missing passphrase must not be rejected: %s' % e)
+
+        # An attacker-known ciphertext appended after a newline used to be
+        # treated by gpg as the input to decrypt, while the first line was
+        # used as the passphrase - so decrypt() returned the decoy data and
+        # reported success, without reading the real ciphertext at all.
+        decoy = str(gpg.encrypt("Decoy amount 999", None, symmetric=True,
+                                passphrase='attacker'))
+        self.assertTrue(decoy)
+        bad_passphrases = ('aable\n', 'aable\r', 'aable\r\n', '\naable',
+                           'aable\n' + decoy)
+        for passphrase in bad_passphrases:
+            # Every public method which accepts a passphrase must reject a
+            # passphrase containing newlines, rather than silently truncating
+            # it and going on.
+            self.assertRaises(ValueError, gpg.sign, data,
+                              keyid=fingerprint, passphrase=passphrase)
+            f = gnupg._make_binary_stream(data, gpg.encoding)
+            try:
+                self.assertRaises(ValueError, gpg.sign_file, f,
+                                  keyid=fingerprint, passphrase=passphrase)
+            finally:
+                f.close()
+            self.assertRaises(ValueError, gpg.encrypt, data, fingerprint,
+                              passphrase=passphrase)
+            self.assertRaises(ValueError, gpg.encrypt, data, None,
+                              symmetric=True, passphrase=passphrase)
+            self.assertRaises(ValueError, gpg.decrypt, edata,
+                              passphrase=passphrase)
+            self.assertRaises(ValueError, gpg.export_keys, fingerprint,
+                              secret=True, passphrase=passphrase)
+            self.assertRaises(ValueError, gpg.delete_keys, fingerprint,
+                              secret=True, passphrase=passphrase)
+            self.assertRaises(ValueError, gpg.gen_key_input,
+                              passphrase=passphrase)
+        # The real ciphertext is still decryptable with the real passphrase.
+        ddata = gpg.decrypt(edata, passphrase='aable')
+        self.assertEqual(data.encode('ascii'), ddata.data)
+        logger.debug("test_passphrase_with_newlines_rejected ends")
+
     def test_import_and_export(self):
         "Test that key import and export works"
         logger.debug("test_import_and_export begins")
@@ -984,6 +1047,7 @@ TEST_GROUPS = {
                   'test_signature_file']),
     'crypt' : set(['test_encryption_and_decryption',
                    'test_file_encryption_and_decryption',
+                   'test_passphrase_with_newlines_rejected',
                    'test_filenames_with_spaces', 'test_invalid_outputs']),
     'key' : set(['test_deletion', 'test_import_and_export',
                  'test_list_keys_after_generation',

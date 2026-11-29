@@ -802,6 +802,20 @@ just passed through to the ``GnuPG`` executable through a pipe. The user of
 where they may become available to malicious code or malicious users, as well
 as the physical and security aspects of managing their private keys.
 
+A passphrase must not contain newline characters (``\n`` or ``\r``), because
+``gpg`` reads a passphrase from the pipe only up to the first newline. Any
+remaining bytes would otherwise be interpreted by ``gpg`` as input data - for
+example, as an additional ciphertext to decrypt - which could result in data
+other than the caller's being returned while the operation still reports
+success. Methods which accept a passphrase (``sign``, ``sign_file``,
+``encrypt``, ``encrypt_file``, ``decrypt``, ``decrypt_file``, ``export_keys``
+and ``delete_keys``) raise a ``ValueError`` if given such a passphrase, rather
+than silently truncating it.
+
+.. versionchanged:: 0.4.4
+   Passphrases containing newline characters are now rejected with a
+   ``ValueError``.
+
 
 .. index:: Logging
 
